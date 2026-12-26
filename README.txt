@@ -9,7 +9,7 @@ RAILWAY DEPLOYMENT
    (sesuaikan nama service jika bukan "Postgres").
 5. Tambahkan Variables berikut pada service aplikasi:
    SECRET_KEY = random secret panjang minimal 32 karakter
-   API_ID = Telegram API ID
+   API_ID = Telegram API ID 
    API_HASH = Telegram API Hash
    ADMIN_EMAIL = email yang akan didaftarkan sebagai admin
    SESSIONS_DIR = /data/sessions
