@@ -10,8 +10,7 @@ RAILWAY DEPLOYMENT
 5. Tambahkan Variables berikut pada service aplikasi:
    SECRET_KEY = random secret panjang minimal 32 karakter
    API_ID = Telegram API ID 
-   API_HASH = Telegram API Hash
-   ADMIN_EMAIL = email yang akan didaftarkan sebagai admin
+   API_HASH = Telegram API Hash 
    SESSIONS_DIR = /data/sessions
    COOKIE_SECURE = 1
 6. Buat Railway Volume pada service aplikasi dan mount ke /data.
