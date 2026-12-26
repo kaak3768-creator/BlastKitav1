@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% block title %}Dashboard — BlastKita{% endblock %}
+{% block content %}
+<div class="mw-dashboard">
+  <div class="mw-heading"><div class="mw-heading-icon">▦</div><div><h1>Dashboard</h1><p>Ringkasan akun kamu hari ini</p></div><a class="mw-link-action" href="{{ url_for('telegram_connect') }}">+ TAMBAH BOT</a></div>
+
+  <section class="mw-balance-card">
+    <div class="mw-balance-top"><span class="mw-label">▤ &nbsp; SALDO</span><span class="mw-balance-icon">▣</span></div>
+    <strong>{{ money(wallet.balance-wallet.reserved) }}</strong>
+    <div class="mw-balance-bottom"><span>{{ money(wallet.reserved) }} sedang ditahan</span><a href="{{ url_for('withdraw') }}">Tarik saldo →</a></div>
+  </section>
+
+  <section class="mw-stat-grid">
+    <div class="mw-stat-card"><div class="mw-stat-icon green">◉</div><div><span>Telegram Aktif</span><strong>{{ 1 if telegram_connected else 0 }}</strong><small>{% if telegram_connected %}Connected{% else %}Tidak terhubung{% endif %}</small></div></div>
+    <div class="mw-stat-card"><div class="mw-stat-icon red">⏻</div><div><span>Telegram Disconnect</span><strong>{{ 0 if telegram_connected else 1 }}</strong><small>{% if telegram_connected %}Online{% else %}Perlu hubungkan{% endif %}</small></div></div>
+    <div class="mw-stat-card"><div class="mw-stat-icon blue">▤</div><div><span>Pesan Sukses</span><strong>{{ wallet.sent }}</strong><small>Delivered</small></div></div>
+    <div class="mw-stat-card"><div class="mw-stat-icon orange">◉</div><div><span>Pendapatan Hari Ini</span><strong>{{ money(today_income) }}</strong><small>Today</small></div></div>
+  </section>
+
+  <div class="mw-warning"><span>♧</span><div><b>Peringatan</b><p>Dilarang menghapus pesan yang sudah terkirim. Pelanggaran dapat mengakibatkan <strong>pemblokiran akun.</strong></p></div></div>
+
+  <section class="mw-panel mw-telegram-panel">
+    <div class="mw-panel-heading"><div class="mw-section-icon">◉</div><div><h2>Perangkat saya</h2><p>Kelola bot Blast Telegram kamu</p></div><a href="{{ url_for('telegram_connect') }}">Kelola akun <span>›</span></a></div>
+    <div class="mw-connection-row"><span class="mw-status-dot {{ 'is-online' if telegram_connected else 'is-offline' }}"></span><div><b>{{ 'Telegram Terhubung' if telegram_connected else 'Telegram Belum Terhubung' }}</b><small>{{ 'Perangkat Telegram siap digunakan.' if telegram_connected else 'Tambahkan perangkat Telegram untuk mulai Blast.' }}</small></div><a class="mw-small-button" href="{{ url_for('telegram_connect') }}">{{ 'Kelola perangkat' if telegram_connected else 'TAMBAH BOT' }}</a></div>
+    <div class="mw-safe-note">Gunakan akun yang kamu kendalikan. Pengiriman hanya ditujukan ke grup yang kamu kelola dan izinkan.</div>
+  </section>
+
+
+</div>
+{% endblock %}

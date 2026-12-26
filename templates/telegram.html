@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% block title %}Hubungkan Telegram — BlastKita{% endblock %}
+{% block content %}
+<div class="mw-dashboard mw-devices-page">
+  <div class="mw-heading"><div class="mw-heading-icon">▣</div><div><h1>Perangkat saya</h1><p>Kelola Bot Blast Telegram kamu</p></div></div>
+  <div class="mw-device-summary">
+    <div><span>TOTAL</span><strong>{{ 1 if telegram_connected else 0 }}</strong><i>▦</i></div>
+    <div><span>ONLINE</span><strong>{{ 1 if telegram_connected else 0 }}</strong><i class="green">◉</i></div>
+    <div><span>OFFLINE</span><strong>{{ 0 if telegram_connected else 1 }}</strong><i class="red">⏻</i></div>
+  </div>
+  <section class="mw-panel mw-pairing-panel">
+    <div class="mw-panel-heading"><div class="mw-section-icon">▣</div><div><h2>Tambah Bot Telegram</h2><p>Tambahkan akun Telegram milikmu</p></div></div>
+    <div class="mw-pairing-tabs"><span class="active">▣ &nbsp; Pairing Code</span><span class="disabled">QR tidak tersedia</span></div>
+    <form method="post" class="mw-pairing-form">
+      <label for="phone">Nomor Telegram</label>
+      <div class="mw-input-wrap"><span>＋</span><input id="phone" name="phone" type="tel" placeholder="Contoh: +628123456789" required autocomplete="tel"></div>
+      <small>Gunakan format internasional dengan kode negara, misalnya +62.</small>
+      <button class="mw-connect-button" type="submit">Kirim Kode Verifikasi <span>→</span></button>
+    </form>
+    <div class="mw-safe-note">Kode login diminta langsung melalui Telegram. Jangan bagikan kode atau password 2FA kepada siapa pun.</div>
+  </section>
+  {% if telegram_connected %}
+  <section class="mw-panel mw-pairing-panel">
+    <div class="mw-panel-heading"><div class="mw-section-icon">⚡</div><div><h2>Pengaturan Blast</h2><p>Jalankan pesan resmi dari admin. Isi pesan dan putaran tidak ditampilkan atau diubah oleh member.</p></div></div>
+    <form method="post" action="{{ url_for('broadcast') }}" class="mw-pairing-form">
+      <label for="mode">Mode jeda</label>
+      <select id="mode" name="mode" required><option value="brutal">Mode Brutal — 1 detik</option><option value="cepat" selected>Mode Cepat — 5 detik</option><option value="santai">Mode Santai — 10 detik</option><option value="aman">Mode Aman — 15 detik</option></select>
+      <button class="mw-connect-button" type="submit">Mulai Blast <span>→</span></button>
+    </form>
+    <div class="mw-safe-note">Blast hanya berjalan pada grup yang kamu kelola dan izinkan. Proses berhenti jika Telegram menerapkan FloodWait atau pembatasan pengiriman.</div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

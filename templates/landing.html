@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}BlastKita — Blast & Earn{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="eyebrow"><span class="dot"></span> BLAST & EARN PLATFORM</div>
+  <h1>Kelola blast.<br><span>Bangun reward.</span></h1>
+  <p class="lead">Satu dashboard untuk mengelola kampanye Telegram, memantau hasil, mengumpulkan reward, dan mengatur penarikan saldo.</p>
+  <div class="hero-actions"><a class="btn primary" href="{{ url_for('register') }}">Mulai Sekarang <span>→</span></a><a class="btn secondary" href="{{ url_for('login') }}">Login</a></div>
+  <div class="hero-note">Akun Telegram tetap milikmu. BlastKita hanya menjalankan kampanye pada grup yang kamu kelola dan izinkan.</div>
+</section>
+<section class="feature-grid">
+  <article class="feature"><div class="feature-icon">↗</div><h3>Blast</h3><p>Jalankan kampanye terukur dan pantau status pengiriman.</p></article>
+  <article class="feature"><div class="feature-icon">◈</div><h3>Withdraw</h3><p>Reward pesan berhasil tercatat otomatis ke saldo akun.</p></article>
+  <article class="feature"><div class="feature-icon">♧</div><h3>Referral</h3><p>Undang pengguna baru dan dapatkan komisi referral.</p></article>
+</section>
+{% endblock %}

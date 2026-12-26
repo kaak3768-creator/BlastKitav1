@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% block title %}{{ code }} — BlastKita{% endblock %}
+{% block content %}<div class="narrow panel error-panel"><div class="eyebrow">ERROR {{ code }}</div><h1>{{ message }}</h1><a class="btn primary" href="{{ url_for('dashboard') if me else url_for('index') }}">Kembali</a></div>{% endblock %}

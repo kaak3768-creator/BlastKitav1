@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}Withdraw — BlastKita{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow">AKUN</div><h1>Withdraw</h1><p class="muted">Tarik saldo ke rekening atau e-wallet.</p></div></div>
+<section class="stats-grid"><div class="stat-card balance-card"><span>Saldo tersedia</span><strong>{{ money(wallet.balance-wallet.reserved) }}</strong></div></section>
+<div class="two-col"><section class="panel"><h2>Pilih nominal penarikan</h2>
+<form method="post" class="form" id="withdrawForm">
+<div class="withdraw-grid">{% for amount in options %}<label class="withdraw-option"><input type="radio" name="amount" value="{{ amount }}" required><span>{{ money(amount) }}</span></label>{% endfor %}</div>
+<p class="hint">Biaya admin setiap penarikan: <b>{{ money(withdraw_fee) }}</b>. Biaya ini ditambahkan ke saldo yang dipotong. Contoh: tarik Rp50.000 membutuhkan saldo Rp51.000.</p>
+<label>Nomor rekening / e-wallet<input name="account" required inputmode="numeric"></label><label>Nama pemilik<input name="account_name" required></label><label>Bank / e-wallet<input name="provider" placeholder="DANA / BCA / BRI" required></label>
+<button class="btn primary full" type="submit">Ajukan Withdraw</button></form></section>
+<section class="panel"><h2>Riwayat withdraw</h2>{% if rows %}{% for x in rows %}<div class="history-item"><div><b>{{ money(x.amount) }}</b><small>{{ x.provider }} · {{ x.account_number }} · Biaya {{ money(x.fee) }}</small></div><span class="status {{ x.status|lower }}">{{ x.status }}</span></div>{% endfor %}{% else %}<p class="empty">Belum ada pengajuan.</p>{% endif %}</section></div>
+<style>
+.withdraw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}.withdraw-option{cursor:pointer}.withdraw-option input{position:absolute;opacity:0;pointer-events:none}.withdraw-option span{display:flex;align-items:center;justify-content:center;min-height:58px;padding:10px 6px;border:1px solid #dce3e8;border-radius:12px;background:#fff;font-weight:800;font-size:14px;transition:.15s}.withdraw-option input:checked+span{background:#dcfce7;border:2px solid #16a34a;color:#166534;box-shadow:0 0 0 2px #bbf7d0}.withdraw-option span:hover{border-color:#16a34a}@media(max-width:480px){.withdraw-grid{gap:7px}.withdraw-option span{font-size:12px;min-height:52px}}
+</style>
+{% endblock %}

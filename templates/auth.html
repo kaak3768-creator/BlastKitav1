@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %}{{ 'Daftar' if mode=='register' else 'Login' }} — BlastKita{% endblock %}
+{% block content %}
+<div class="auth-wrap"><section class="panel auth-panel">
+<div class="eyebrow">BLASTKITA ACCOUNT</div>
+<h1>{{ 'Buat akun' if mode=='register' else 'Selamat datang kembali' }}</h1>
+<p class="muted">{{ 'Daftar menggunakan email dan password.' if mode=='register' else 'Login ke dashboard BlastKita.' }}</p>
+<form method="post" class="form">
+<label>Email<input type="email" name="email" placeholder="nama@email.com" required autocomplete="email"></label>
+<label>Password<input type="password" name="password" placeholder="Minimal 10 karakter" required autocomplete="{{ 'new-password' if mode=='register' else 'current-password' }}"></label>
+{% if mode=='register' %}
+<label>Konfirmasi password<input type="password" name="confirm" required autocomplete="new-password"></label>
+{% endif %}
+<button class="btn primary full">{{ 'Buat Akun' if mode=='register' else 'Login' }}</button>
+</form>
+<p class="switch-auth">{% if mode=='register' %}Sudah punya akun? <a href="{{ url_for('login') }}">Login</a>{% else %}Belum punya akun? <a href="{{ url_for('register') }}">Daftar</a>{% endif %}</p>
+</section></div>
+{% endblock %}

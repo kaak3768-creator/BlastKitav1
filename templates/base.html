@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}BlastKita{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar"><a class="brand" href="{{ url_for('index') }}"><span class="brand-mark">B</span><span>BlastKita<small>TELEGRAM PLATFORM</small></span></a>
+{% if me %}<div class="top-user"><span class="avatar">{{ me.email[0]|upper }}</span><span>{{ me.email }}</span></div>{% else %}<nav class="guest-nav"><a href="{{ url_for('login') }}">Masuk</a><a class="btn btn-green" href="{{ url_for('register') }}">Daftar</a></nav>{% endif %}</header>
+{% if me %}<div class="desktop-nav"><a href="{{ url_for('dashboard') }}">Dashboard</a><a href="{{ url_for('telegram_connect') }}">Perangkat saya</a><a href="{{ url_for('withdraw') }}">Withdraw</a><a href="{{ url_for('referral') }}">Referral</a><a href="{{ url_for('profile') }}">Profil</a>{% if me.is_admin %}<a href="{{ url_for('admin') }}">Admin</a>{% endif %}<a href="{{ url_for('logout') }}">Keluar</a></div>{% endif %}
+<main class="container">{% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="flashes">{% for category,message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}{% endwith %}{% block content %}{% endblock %}</main>
+{% if me %}<nav class="mobile-nav"><a href="{{ url_for('dashboard') }}"><span>⌂</span>Dashboard</a><a href="{{ url_for('telegram_connect') }}"><span>▣</span>Perangkat</a><a href="{{ url_for('withdraw') }}"><span>▤</span>Withdraw</a><a href="{{ url_for('referral') }}"><span>♧</span>Referral</a><a href="{{ url_for('profile') }}"><span>♙</span>Profil</a></nav>{% endif %}
+<footer>© 2026 BlastKita · Kelola Blast Telegram dengan bertanggung jawab.</footer></body></html>
