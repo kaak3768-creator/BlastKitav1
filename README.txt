@@ -1,45 +1,41 @@
-BLASTKITA WEBSITE - UI UPDATE
+BLASTKITA — BUILD UNTUK RAILWAY + WINDOWS LOCAL
 
-1. Tutup server BlastKita yang sedang berjalan (Ctrl+C di CMD).
-2. Buat salinan/backup folder BlastKita lama terlebih dahulu.
-3. Ekstrak folder BlastKita dari ZIP update ini.
-4. Salin file .env lama kamu ke folder BlastKita hasil update. Jangan kirim .env ke siapa pun.
-5. Jangan hapus folder database atau sessions lama; salin keduanya dari folder lama jika tidak ikut terbawa.
-6. Jalankan start.bat.
-7. Buka http://127.0.0.1:5000.
+RAILWAY DEPLOYMENT
+1. Push seluruh source code ini ke repository GitHub (Private disarankan).
+2. Di Railway, hubungkan service aplikasi ke repository tersebut.
+3. Tambahkan PostgreSQL service pada project yang sama.
+4. Pada service aplikasi > Variables, pastikan DATABASE_URL memakai reference:
+   ${{Postgres.DATABASE_URL}}
+   (sesuaikan nama service jika bukan "Postgres").
+5. Tambahkan Variables berikut pada service aplikasi:
+   SECRET_KEY = random secret panjang minimal 32 karakter
+   API_ID = Telegram API ID
+   API_HASH = Telegram API Hash
+   ADMIN_EMAIL = email yang akan didaftarkan sebagai admin
+   SESSIONS_DIR = /data/sessions
+   COOKIE_SECURE = 1
+6. Buat Railway Volume pada service aplikasi dan mount ke /data.
+   Ini WAJIB agar file sesi Telethon tetap ada saat container restart/deploy.
+7. Deploy. Procfile menjalankan Gunicorn dengan satu worker dan beberapa thread.
+8. Daftarkan akun website menggunakan email yang sama persis dengan ADMIN_EMAIL.
 
-ADMIN:
-- Daftar/login menggunakan email yang sama dengan ADMIN_EMAIL di .env.
-- Buka menu Admin.
-- Isi dan simpan teks broadcast resmi di bagian Pengaturan teks broadcast.
-- Hanya admin yang dapat mengubah teks ini.
+PENTING TENTANG DATA
+- Jika DATABASE_URL tersedia, aplikasi menggunakan PostgreSQL.
+- Jika DATABASE_URL tidak tersedia, aplikasi lokal menggunakan SQLite di database/.
+- Akun, saldo, referral, riwayat blast, pengaturan, dan withdraw tersimpan di PostgreSQL saat online.
+- Sesi login Telegram tersimpan sebagai file di SESSIONS_DIR; Railway Volume diperlukan agar tidak hilang.
+- Jangan upload .env, database/, sessions/, venv/, atau file *.session ke GitHub.
+- Jangan pernah membagikan DATABASE_URL, API_HASH, SECRET_KEY, OTP, password 2FA, atau file sesi.
 
-PENGGUNA:
-- Halaman Broadcast hanya menampilkan teks resmi dari admin.
-- Pengguna tidak dapat menulis atau mengedit isi pesan broadcast.
-- Pengguna hanya memilih jumlah putaran dan jeda yang tersedia.
+WINDOWS LOCAL
+1. Salin .env.example menjadi .env.
+2. Isi SECRET_KEY, API_ID, API_HASH, dan ADMIN_EMAIL.
+3. Jalankan start.bat.
+4. Buka http://127.0.0.1:5000.
 
-FITUR:
-- Tema putih responsif, termasuk halaman admin.
-- Navigasi desktop dan navigasi bawah untuk layar HP.
-- Dashboard, akun Telegram, broadcast, wallet/withdraw, referral, dan profil.
-- Admin mengatur teks broadcast resmi serta memproses withdraw.
-- Perubahan teks admin hanya berlaku untuk kampanye baru; kampanye lama menyimpan snapshot pesan yang dipakai saat dibuat.
-
-PENTING:
-- Backup folder database dan sessions sebelum mengganti file.
-- Pertahankan file .env lama; jangan gunakan .env.example untuk menimpa .env.
-- Jangan bagikan .env, API_HASH, kode login, password 2FA, atau folder sessions.
-- Gunakan HTTPS saat website dipublikasikan.
-- Tambahkan proteksi CSRF, rate limiting, verifikasi email, backup database, dan worker terpisah sebelum produksi.
-- Broadcast hanya untuk grup yang kamu kelola dan yang mengizinkan pesan. Hormati aturan Telegram dan FloodWait.
-
-
-Pembaruan UI dan withdraw (build 26-12-2026):
-- Menu Wallet diubah menjadi Withdraw dan Akun Telegram menjadi Perangkat saya.
-- Nominal withdraw berupa pilihan kotak; biaya admin Rp1.000 ditambahkan ke total saldo yang ditahan/dipotong.
-- Referral default Rp2.500; syarat referral tetap 5 valid.
-- Zona waktu dashboard menggunakan UTC+7 agar tidak bergantung pada database zona waktu Windows.
-- Sebelum menjalankan versi ini, backup database/ dan sessions/ serta salin .env lama. Jangan hapus data lama.
-
-CATATAN: Ini build pembaruan awal, belum merupakan rilis final seluruh rancangan. Pengaturan admin untuk jumlah putaran dan integrasi pemilihan mode langsung di halaman Perangkat saya masih perlu penyelesaian/pengujian lanjutan.
+CATATAN OPERASIONAL & KEAMANAN
+- Kode ini menggunakan satu proses Gunicorn agar thread kampanye tidak digandakan oleh banyak worker.
+- Pekerjaan yang sedang berjalan akan berhenti saat service restart; periksa riwayat setelah deploy.
+- Pastikan Blast hanya dilakukan pada grup yang dikelola dan mengizinkan pesan. Aplikasi tidak mencoba melewati FloodWait atau pembatasan Telegram.
+- Untuk penggunaan produksi skala besar, pisahkan worker antrean dari web, tambahkan CSRF/rate limiting/verifikasi email, serta backup PostgreSQL rutin.
+- Database PostgreSQL baru tidak otomatis berisi data SQLite lokal. Jika ada data lokal yang ingin dipindahkan, lakukan migrasi terpisah setelah backup.

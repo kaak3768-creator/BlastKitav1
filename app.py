@@ -19,13 +19,17 @@ from werkzeug.security import generate_password_hash, check_password_hash
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 DB_PATH = os.getenv("DATABASE_PATH", "database/blastkita.sqlite3")
 if not os.path.isabs(DB_PATH):
     DB_PATH = str(BASE_DIR / DB_PATH)
 
-SESSIONS_DIR = BASE_DIR / "sessions"
-SESSIONS_DIR.mkdir(exist_ok=True)
-Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+# Railway Volume: set SESSIONS_DIR=/data/sessions and mount a Volume at /data.
+_sessions_default = BASE_DIR / "sessions"
+SESSIONS_DIR = Path(os.getenv("SESSIONS_DIR", str(_sessions_default)))
+SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+if not DATABASE_URL:
+    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "CHANGE_THIS_SECRET_KEY_BEFORE_DEPLOYING")
@@ -52,7 +56,44 @@ ACTIVE = {}
 ACTIVE_LOCK = threading.Lock()
 
 
+class PgConnection:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type:
+                self.conn.rollback()
+            else:
+                self.conn.commit()
+        finally:
+            self.conn.close()
+        return False
+
+    def execute(self, sql, params=()):
+        sql = sql.replace("BEGIN IMMEDIATE", "BEGIN")
+        sql = sql.replace("INSERT OR IGNORE INTO wallets(user_id)",
+                          "INSERT INTO wallets(user_id)")
+        sql = sql.replace("MAX(0,reserved-?)", "GREATEST(0,reserved-?)")
+        sql = sql.replace("MAX(0,balance-?)", "GREATEST(0,balance-?)")
+        sql = _re.sub(r"\?", "%s", sql)
+        cur = self.conn.cursor()
+        cur.execute(sql, params)
+        return cur
+
+
 def db():
+    if DATABASE_URL:
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise RuntimeError("Driver PostgreSQL belum terpasang. Periksa requirements.txt.") from exc
+        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=15)
+        return PgConnection(conn)
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
@@ -61,72 +102,43 @@ def db():
 
 
 def init_db():
-    with db() as c:
-        c.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            email TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL,
-            referral_code TEXT UNIQUE NOT NULL,
-            referred_by INTEGER,
-            is_admin INTEGER DEFAULT 0,
-            created REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS wallets (
-            user_id INTEGER PRIMARY KEY,
-            balance INTEGER DEFAULT 0,
-            reserved INTEGER DEFAULT 0,
-            sent INTEGER DEFAULT 0,
-            failed INTEGER DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS referrals (
-            invitee_id INTEGER PRIMARY KEY,
-            referrer_id INTEGER NOT NULL,
-            created REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS campaigns (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            message TEXT NOT NULL,
-            status TEXT NOT NULL,
-            rounds INTEGER NOT NULL,
-            current_round INTEGER DEFAULT 0,
-            success INTEGER DEFAULT 0,
-            failed INTEGER DEFAULT 0,
-            delay REAL NOT NULL,
-            created REAL NOT NULL,
-            finished REAL
-        );
-        CREATE TABLE IF NOT EXISTS withdrawals (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            amount INTEGER NOT NULL,
-            fee INTEGER NOT NULL DEFAULT 1000,
-            account_number TEXT NOT NULL,
-            account_name TEXT NOT NULL,
-            provider TEXT NOT NULL,
-            status TEXT DEFAULT 'PENDING',
-            created REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS telegram_auth (
-            user_id INTEGER PRIMARY KEY,
-            phone TEXT,
-            phone_code_hash TEXT,
-            updated REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS app_settings (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL
-        );
-        INSERT OR IGNORE INTO app_settings(key,value) VALUES ('broadcast_message','');
-        INSERT OR IGNORE INTO app_settings(key,value) VALUES ('blast_rounds','1');
-        """)
-        # Safe additive migration for databases created by earlier releases.
-        columns = {row[1] for row in c.execute("PRAGMA table_info(withdrawals)").fetchall()}
-        if "fee" not in columns:
-            c.execute("ALTER TABLE withdrawals ADD COLUMN fee INTEGER NOT NULL DEFAULT 1000")
-        c.execute("UPDATE campaigns SET status='STOPPED', finished=? WHERE status='RUNNING'",
-                  (time.time(),))
+    if DATABASE_URL:
+        with db() as c:
+            statements = [
+                "CREATE TABLE IF NOT EXISTS users (id BIGSERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, referral_code TEXT UNIQUE NOT NULL, referred_by BIGINT, is_admin INTEGER DEFAULT 0, created DOUBLE PRECISION NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS wallets (user_id BIGINT PRIMARY KEY, balance BIGINT DEFAULT 0, reserved BIGINT DEFAULT 0, sent BIGINT DEFAULT 0, failed BIGINT DEFAULT 0)",
+                "CREATE TABLE IF NOT EXISTS referrals (invitee_id BIGINT PRIMARY KEY, referrer_id BIGINT NOT NULL, created DOUBLE PRECISION NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS campaigns (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL, rounds INTEGER NOT NULL, current_round INTEGER DEFAULT 0, success INTEGER DEFAULT 0, failed INTEGER DEFAULT 0, delay DOUBLE PRECISION NOT NULL, created DOUBLE PRECISION NOT NULL, finished DOUBLE PRECISION)",
+                "CREATE TABLE IF NOT EXISTS withdrawals (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, amount BIGINT NOT NULL, fee BIGINT NOT NULL DEFAULT 1000, account_number TEXT NOT NULL, account_name TEXT NOT NULL, provider TEXT NOT NULL, status TEXT DEFAULT 'PENDING', created DOUBLE PRECISION NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS telegram_auth (user_id BIGINT PRIMARY KEY, phone TEXT, phone_code_hash TEXT, updated DOUBLE PRECISION NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                "INSERT INTO app_settings(key,value) VALUES ('broadcast_message','') ON CONFLICT(key) DO NOTHING",
+                "INSERT INTO app_settings(key,value) VALUES ('blast_rounds','1') ON CONFLICT(key) DO NOTHING",
+                "UPDATE campaigns SET status='STOPPED', finished=%s WHERE status='RUNNING'"
+            ]
+            for statement in statements:
+                if "%s" in statement:
+                    c.execute(statement, (time.time(),))
+                else:
+                    c.execute(statement)
+            c.execute("ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS fee BIGINT NOT NULL DEFAULT 1000")
+    else:
+        with db() as c:
+            c.executescript("""
+            CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT,email TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL,referral_code TEXT UNIQUE NOT NULL,referred_by INTEGER,is_admin INTEGER DEFAULT 0,created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS wallets (user_id INTEGER PRIMARY KEY,balance INTEGER DEFAULT 0,reserved INTEGER DEFAULT 0,sent INTEGER DEFAULT 0,failed INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS referrals (invitee_id INTEGER PRIMARY KEY,referrer_id INTEGER NOT NULL,created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS campaigns (id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,message TEXT NOT NULL,status TEXT NOT NULL,rounds INTEGER NOT NULL,current_round INTEGER DEFAULT 0,success INTEGER DEFAULT 0,failed INTEGER DEFAULT 0,delay REAL NOT NULL,created REAL NOT NULL,finished REAL);
+            CREATE TABLE IF NOT EXISTS withdrawals (id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,amount INTEGER NOT NULL,fee INTEGER NOT NULL DEFAULT 1000,account_number TEXT NOT NULL,account_name TEXT NOT NULL,provider TEXT NOT NULL,status TEXT DEFAULT 'PENDING',created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS telegram_auth (user_id INTEGER PRIMARY KEY,phone TEXT,phone_code_hash TEXT,updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            INSERT OR IGNORE INTO app_settings(key,value) VALUES ('broadcast_message','');
+            INSERT OR IGNORE INTO app_settings(key,value) VALUES ('blast_rounds','1');
+            """)
+            columns = {row[1] for row in c.execute("PRAGMA table_info(withdrawals)").fetchall()}
+            if "fee" not in columns:
+                c.execute("ALTER TABLE withdrawals ADD COLUMN fee INTEGER NOT NULL DEFAULT 1000")
+            c.execute("UPDATE campaigns SET status='STOPPED', finished=? WHERE status='RUNNING'", (time.time(),))
 
 
 init_db()
@@ -171,7 +183,7 @@ def admin_required(fn):
 
 def wallet_for(uid):
     with db() as c:
-        c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES (?)", (uid,))
+        c.execute("INSERT INTO wallets(user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING", (uid,))
         return c.execute("SELECT * FROM wallets WHERE user_id=?", (uid,)).fetchone()
 
 
@@ -214,10 +226,10 @@ def register():
                     is_admin = int(bool(ADMIN_EMAIL and email == ADMIN_EMAIL))
                     cur = c.execute("""
                         INSERT INTO users(email,password_hash,referral_code,referred_by,is_admin,created)
-                        VALUES(?,?,?,?,?,?)
+                        VALUES(?,?,?,?,?,?) RETURNING id
                     """, (email, generate_password_hash(password), code,
                           referrer["id"] if referrer else None, is_admin, time.time()))
-                    uid = cur.lastrowid
+                    uid = cur.fetchone()["id"]
                     c.execute("INSERT INTO wallets(user_id) VALUES (?)", (uid,))
                     if referrer and referrer["id"] != uid:
                         c.execute("INSERT INTO referrals(invitee_id,referrer_id,created) VALUES(?,?,?)",
@@ -419,9 +431,9 @@ def broadcast():
                     with db() as c:
                         cur = c.execute("""
                             INSERT INTO campaigns(user_id,message,status,rounds,delay,created)
-                            VALUES(?,?,'QUEUED',?,?,?)
+                            VALUES(?,?,'QUEUED',?,?,?) RETURNING id
                         """, (uid, message, rounds, delay, time.time()))
-                        campaign_id = cur.lastrowid
+                        campaign_id = cur.fetchone()["id"]
                     thread = threading.Thread(
                         target=campaign_worker,
                         args=(uid, campaign_id, message, rounds, delay),
@@ -717,4 +729,4 @@ def not_found(_):
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=False)
