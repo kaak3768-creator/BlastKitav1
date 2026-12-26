@@ -1330,82 +1330,109 @@ def withdraw():
 
         with db() as c:
 
-            ref_count = c.execute("""
-                SELECT COUNT(*) n
-                FROM referrals
-                WHERE referrer_id=?
-            """, (uid,)).fetchone()["n"]
-
             wallet = c.execute(
                 "SELECT * FROM wallets WHERE user_id=?",
                 (uid,)
             ).fetchone()
 
             if not wallet:
+
                 flash("Wallet tidak ditemukan.", "danger")
 
             elif amount not in WITHDRAW_OPTIONS or amount < MIN_WITHDRAW:
+
                 flash(
                     "Pilih nominal withdraw yang tersedia.",
                     "danger"
                 )
 
-            elif ref_count < MIN_REFERRALS:
-                flash(
-                    f"Minimal {MIN_REFERRALS} referral valid. "
-                    f"Saat ini {ref_count}/{MIN_REFERRALS}.",
-                    "warning"
-                )
-
-            elif not account.isdigit() or not name or not provider:
-                flash(
-                    "Lengkapi nomor rekening, nama, dan bank/e-wallet.",
-                    "danger"
-                )
-
             else:
 
+                # CEK SALDO TERLEBIH DAHULU
                 required = amount + WITHDRAW_FEE
 
-                c.execute("BEGIN IMMEDIATE")
+                available = (
+                    int(wallet["balance"] or 0) -
+                    int(wallet["reserved"] or 0)
+                )
 
-                cur = c.execute("""
-                    UPDATE wallets
-                    SET reserved=reserved+?
-                    WHERE user_id=?
-                    AND (balance-reserved)>=?
-                """, (required, uid, required))
-
-                if cur.rowcount:
-
-                    c.execute("""
-                        INSERT INTO withdrawals(
-                            user_id,amount,fee,
-                            account_number,account_name,
-                            provider,created
-                        )
-                        VALUES(?,?,?,?,?,?,?)
-                    """, (
-                        uid,
-                        amount,
-                        WITHDRAW_FEE,
-                        account,
-                        name[:100],
-                        provider[:80],
-                        time.time()
-                    ))
+                if available < required:
 
                     flash(
-                        "Pengajuan withdraw berhasil dikirim dan menunggu admin.",
-                        "success"
+                        f"Saldo tidak mencukupi. "
+                        f"Dibutuhkan {money(required)}, "
+                        f"saldo tersedia {money(max(0, available))}.",
+                        "danger"
                     )
 
-                    return redirect(url_for("withdraw"))
+                else:
 
-                flash(
-                    f"Saldo tidak mencukupi. Dibutuhkan {money(required)}.",
-                    "danger"
-                )
+                    # SALDO CUKUP, BARU CEK REFERRAL
+                    ref_count = c.execute("""
+                        SELECT COUNT(*) n
+                        FROM referrals
+                        WHERE referrer_id=?
+                    """, (uid,)).fetchone()["n"]
+
+                    if ref_count < MIN_REFERRALS:
+
+                        flash(
+                            f"Minimal {MIN_REFERRALS} referral valid. "
+                            f"Saat ini {ref_count}/{MIN_REFERRALS}.",
+                            "warning"
+                        )
+
+                    elif not account.isdigit() or not name or not provider:
+
+                        flash(
+                            "Lengkapi nomor rekening, nama, dan bank/e-wallet.",
+                            "danger"
+                        )
+
+                    else:
+
+                        c.execute("BEGIN IMMEDIATE")
+
+                        cur = c.execute("""
+                            UPDATE wallets
+                            SET reserved=reserved+?
+                            WHERE user_id=?
+                            AND (balance-reserved)>=?
+                        """, (required, uid, required))
+
+                        if cur.rowcount:
+
+                            c.execute("""
+                                INSERT INTO withdrawals(
+                                    user_id,amount,fee,
+                                    account_number,account_name,
+                                    provider,created
+                                )
+                                VALUES(?,?,?,?,?,?,?)
+                            """, (
+                                uid,
+                                amount,
+                                WITHDRAW_FEE,
+                                account,
+                                name[:100],
+                                provider[:80],
+                                time.time()
+                            ))
+
+                            flash(
+                                "Pengajuan withdraw berhasil dikirim dan menunggu admin.",
+                                "success"
+                            )
+
+                            return redirect(url_for("withdraw"))
+
+                        else:
+
+                            flash(
+                                f"Saldo tidak mencukupi. "
+                                f"Dibutuhkan {money(required)}.",
+                                "danger"
+                            )
 
     wallet = wallet_for(uid)
 
