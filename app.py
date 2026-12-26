@@ -12,14 +12,15 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from flask import (
-    Flask, abort, flash, redirect, render_template, request,
-    session, url_for
+    Flask, abort, flash, redirect, render_template,
+    request, session, url_for
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent
+
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 DB_PATH = os.getenv("DATABASE_PATH", "database/blastkita.sqlite3")
 
@@ -37,9 +38,12 @@ if not DATABASE_URL:
 app = Flask(__name__)
 
 SECRET_KEY = os.getenv("SECRET_KEY", "").strip()
-if not SECRET_KEY:
-    SECRET_KEY = "CHANGE_THIS_SECRET_KEY_BEFORE_DEPLOYING"
-    app.logger.warning("SECRET_KEY belum diatur!")
+
+if len(SECRET_KEY) < 32:
+    raise RuntimeError(
+        "SECRET_KEY wajib diatur di Railway Variables "
+        "dengan minimal 32 karakter."
+    )
 
 app.secret_key = SECRET_KEY
 
@@ -55,7 +59,7 @@ ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").strip().lower()
 REWARD = int(os.getenv("REWARD_PER_MESSAGE", "650"))
 REFERRAL_REWARD = int(os.getenv("REFERRAL_REWARD", "2500"))
 
-WITHDRAW_FEE = 1000
+WITHDRAW_FEE = int(os.getenv("WITHDRAW_FEE", "1000"))
 
 WITHDRAW_OPTIONS = (
     50000, 100000, 150000, 200000,
@@ -81,7 +85,7 @@ ACTIVE_LOCK = threading.Lock()
 
 
 # =========================================================
-# DATABASE CONNECTION
+# DATABASE
 # =========================================================
 
 class PgConnection:
@@ -100,17 +104,10 @@ class PgConnection:
                 self.conn.commit()
         finally:
             self.conn.close()
-
         return False
 
     def execute(self, sql, params=()):
-
         sql = sql.replace("BEGIN IMMEDIATE", "BEGIN")
-
-        sql = sql.replace(
-            "INSERT OR IGNORE INTO wallets(user_id)",
-            "INSERT INTO wallets(user_id)"
-        )
 
         sql = re.sub(
             r"MAX\s*\(\s*0\s*,\s*reserved\s*-\s*\?\s*\)",
@@ -130,21 +127,18 @@ class PgConnection:
 
         cur = self.conn.cursor()
         cur.execute(sql, params)
-
         return cur
 
 
 def db():
 
     if DATABASE_URL:
-
         try:
             import psycopg
             from psycopg.rows import dict_row
-
         except ImportError as exc:
             raise RuntimeError(
-                "Driver PostgreSQL belum terpasang. "
+                "Driver PostgreSQL tidak ditemukan. "
                 "Periksa requirements.txt."
             ) from exc
 
@@ -153,21 +147,14 @@ def db():
             row_factory=dict_row,
             connect_timeout=15
         )
-
         return PgConnection(conn)
 
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
-
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA journal_mode=WAL")
-
     return conn
 
-
-# =========================================================
-# DATABASE INITIALIZATION
-# =========================================================
 
 def init_db():
 
@@ -176,7 +163,6 @@ def init_db():
         with db() as c:
 
             statements = [
-
                 """
                 CREATE TABLE IF NOT EXISTS users (
                     id BIGSERIAL PRIMARY KEY,
@@ -188,7 +174,6 @@ def init_db():
                     created DOUBLE PRECISION NOT NULL
                 )
                 """,
-
                 """
                 CREATE TABLE IF NOT EXISTS wallets (
                     user_id BIGINT PRIMARY KEY,
@@ -198,7 +183,6 @@ def init_db():
                     failed BIGINT DEFAULT 0
                 )
                 """,
-
                 """
                 CREATE TABLE IF NOT EXISTS referrals (
                     invitee_id BIGINT PRIMARY KEY,
@@ -206,7 +190,6 @@ def init_db():
                     created DOUBLE PRECISION NOT NULL
                 )
                 """,
-
                 """
                 CREATE TABLE IF NOT EXISTS campaigns (
                     id BIGSERIAL PRIMARY KEY,
@@ -222,7 +205,6 @@ def init_db():
                     finished DOUBLE PRECISION
                 )
                 """,
-
                 """
                 CREATE TABLE IF NOT EXISTS withdrawals (
                     id BIGSERIAL PRIMARY KEY,
@@ -236,7 +218,6 @@ def init_db():
                     created DOUBLE PRECISION NOT NULL
                 )
                 """,
-
                 """
                 CREATE TABLE IF NOT EXISTS telegram_auth (
                     user_id BIGINT PRIMARY KEY,
@@ -245,20 +226,17 @@ def init_db():
                     updated DOUBLE PRECISION NOT NULL
                 )
                 """,
-
                 """
                 CREATE TABLE IF NOT EXISTS app_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 )
                 """,
-
                 """
                 INSERT INTO app_settings(key,value)
                 VALUES ('broadcast_message','')
                 ON CONFLICT(key) DO NOTHING
                 """,
-
                 """
                 INSERT INTO app_settings(key,value)
                 VALUES ('blast_rounds','1')
@@ -274,14 +252,11 @@ def init_db():
                 ADD COLUMN IF NOT EXISTS fee BIGINT NOT NULL DEFAULT 1000
             """)
 
-            c.execute(
-                """
+            c.execute("""
                 UPDATE campaigns
                 SET status='STOPPED', finished=?
-                WHERE status='RUNNING'
-                """,
-                (time.time(),)
-            )
+                WHERE status IN ('RUNNING','QUEUED')
+            """, (time.time(),))
 
     else:
 
@@ -358,7 +333,7 @@ def init_db():
             """)
 
             columns = {
-                row[1]
+                row["name"]
                 for row in c.execute(
                     "PRAGMA table_info(withdrawals)"
                 ).fetchall()
@@ -370,25 +345,22 @@ def init_db():
                     ADD COLUMN fee INTEGER NOT NULL DEFAULT 1000
                 """)
 
-            c.execute(
-                """
+            c.execute("""
                 UPDATE campaigns
                 SET status='STOPPED', finished=?
-                WHERE status='RUNNING'
-                """,
-                (time.time(),)
-            )
+                WHERE status IN ('RUNNING','QUEUED')
+            """, (time.time(),))
 
 
 init_db()
 
 
 # =========================================================
-# GENERAL HELPERS
+# HELPERS
 # =========================================================
 
 def money(value):
-    return "Rp " + f"{int(value):,}".replace(",", ".")
+    return "Rp " + f"{int(value or 0):,}".replace(",", ".")
 
 
 def current_user():
@@ -414,10 +386,7 @@ def login_required(fn):
 
         if user is None:
             session.clear()
-            flash(
-                "Sesi login sudah tidak valid. Silakan masuk kembali.",
-                "warning"
-            )
+            flash("Silakan login kembali.", "warning")
             return redirect(url_for("login"))
 
         return fn(*args, **kwargs)
@@ -443,15 +412,11 @@ def admin_required(fn):
 def wallet_for(uid):
 
     with db() as c:
-
-        c.execute(
-            """
+        c.execute("""
             INSERT INTO wallets(user_id)
             VALUES (?)
             ON CONFLICT(user_id) DO NOTHING
-            """,
-            (uid,)
-        )
+        """, (uid,))
 
         return c.execute(
             "SELECT * FROM wallets WHERE user_id=?",
@@ -461,7 +426,6 @@ def wallet_for(uid):
 
 @app.context_processor
 def inject_globals():
-
     return {
         "me": current_user(),
         "money": money
@@ -469,7 +433,7 @@ def inject_globals():
 
 
 # =========================================================
-# LANDING PAGE
+# LANDING
 # =========================================================
 
 @app.route("/")
@@ -488,142 +452,128 @@ def index():
 @app.route("/register", methods=["GET", "POST"])
 def register():
 
+    referral_code = request.args.get("ref", "").strip()
+
     if request.method == "POST":
 
-        email = request.form.get(
-            "email", ""
-        ).strip().lower()
-
+        email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
         confirm = request.form.get("confirm", "")
 
         referral_code = request.form.get(
-            "ref", ""
+            "ref", referral_code
         ).strip()
 
-        if not re.fullmatch(
-            r"[^@\s]+@[^@\s]+\.[^@\s]+",
-            email
-        ):
-
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
             flash("Format email tidak valid.", "danger")
 
         elif len(password) < 10:
-
             flash("Password minimal 10 karakter.", "danger")
 
         elif password != confirm:
-
             flash("Konfirmasi password tidak sama.", "danger")
 
         else:
 
-            with db() as c:
+            try:
+                with db() as c:
 
-                exists = c.execute(
-                    "SELECT id FROM users WHERE email=?",
-                    (email,)
-                ).fetchone()
+                    exists = c.execute(
+                        "SELECT id FROM users WHERE email=?",
+                        (email,)
+                    ).fetchone()
 
-                if exists:
+                    if exists:
+                        flash("Email sudah terdaftar.", "danger")
 
-                    flash("Email sudah terdaftar.", "danger")
+                    else:
 
-                else:
+                        referrer = None
 
-                    code = secrets.token_urlsafe(12)
+                        if referral_code:
+                            referrer = c.execute(
+                                """
+                                SELECT id FROM users
+                                WHERE referral_code=?
+                                """,
+                                (referral_code,)
+                            ).fetchone()
 
-                    referrer = None
+                        code = secrets.token_urlsafe(12)
 
-                    if referral_code:
-
-                        referrer = c.execute(
-                            """
-                            SELECT id FROM users
-                            WHERE referral_code=?
-                            """,
-                            (referral_code,)
-                        ).fetchone()
-
-                    is_admin = int(
-                        bool(
-                            ADMIN_EMAIL and
-                            email == ADMIN_EMAIL
+                        is_admin = int(
+                            bool(ADMIN_EMAIL and email == ADMIN_EMAIL)
                         )
-                    )
 
-                    cur = c.execute(
-                        """
-                        INSERT INTO users(
-                            email,
-                            password_hash,
-                            referral_code,
-                            referred_by,
-                            is_admin,
-                            created
-                        )
-                        VALUES(?,?,?,?,?,?)
-                        RETURNING id
-                        """,
-                        (
+                        cur = c.execute("""
+                            INSERT INTO users(
+                                email,password_hash,referral_code,
+                                referred_by,is_admin,created
+                            )
+                            VALUES(?,?,?,?,?,?)
+                            RETURNING id
+                        """, (
                             email,
                             generate_password_hash(password),
                             code,
                             referrer["id"] if referrer else None,
                             is_admin,
                             time.time()
-                        )
-                    )
+                        ))
 
-                    uid = cur.fetchone()["id"]
-
-                    c.execute(
-                        "INSERT INTO wallets(user_id) VALUES (?)",
-                        (uid,)
-                    )
-
-                    if referrer and referrer["id"] != uid:
+                        uid = cur.fetchone()["id"]
 
                         c.execute(
-                            """
-                            INSERT INTO referrals(
-                                invitee_id,
-                                referrer_id,
-                                created
-                            )
-                            VALUES(?,?,?)
-                            """,
-                            (
+                            "INSERT INTO wallets(user_id) VALUES (?)",
+                            (uid,)
+                        )
+
+                        if referrer and referrer["id"] != uid:
+
+                            c.execute("""
+                                INSERT INTO referrals(
+                                    invitee_id,referrer_id,created
+                                )
+                                VALUES(?,?,?)
+                                ON CONFLICT(invitee_id) DO NOTHING
+                            """, (
                                 uid,
                                 referrer["id"],
                                 time.time()
-                            )
-                        )
+                            ))
 
-                        c.execute(
-                            """
-                            UPDATE wallets
-                            SET balance=balance+?
-                            WHERE user_id=?
-                            """,
-                            (
+                            c.execute("""
+                                UPDATE wallets
+                                SET balance=balance+?
+                                WHERE user_id=?
+                            """, (
                                 REFERRAL_REWARD,
                                 referrer["id"]
-                            )
+                            ))
+
+                        session.clear()
+                        session["uid"] = uid
+                        session.permanent = True
+
+                        flash(
+                            "Akun BlastKita berhasil dibuat.",
+                            "success"
                         )
 
-                    session.clear()
-                    session["uid"] = uid
-                    session.permanent = True
+                        return redirect(url_for("dashboard"))
 
-                    flash(
-                        "Akun BlastKita berhasil dibuat.",
-                        "success"
-                    )
+            except Exception:
+                app.logger.exception("Registration failed")
+                flash(
+                    "Pendaftaran gagal. Silakan coba lagi.",
+                    "danger"
+                )
 
-                    return redirect(url_for("dashboard"))
-
-    return render_template("auth.html", mode="register")
+    return render_template(
+        "auth.html",
+        mode="register",
+        referral_code=referral_code
+    )
 
 
 # =========================================================
@@ -635,28 +585,21 @@ def login():
 
     if request.method == "POST":
 
-        email = request.form.get(
-            "email", ""
-        ).strip().lower()
-
+        email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
 
         with db() as c:
-
             user = c.execute(
                 "SELECT * FROM users WHERE email=?",
                 (email,)
             ).fetchone()
 
         if user and check_password_hash(
-            user["password_hash"],
-            password
+            user["password_hash"], password
         ):
-
             session.clear()
             session["uid"] = user["id"]
             session.permanent = True
-
             return redirect(url_for("dashboard"))
 
         flash("Email atau password salah.", "danger")
@@ -670,11 +613,8 @@ def login():
 
 @app.route("/logout")
 def logout():
-
     session.clear()
-
     flash("Kamu sudah logout.", "success")
-
     return redirect(url_for("index"))
 
 
@@ -687,50 +627,37 @@ def logout():
 def dashboard():
 
     user = current_user()
-    wallet = wallet_for(user["id"])
+    uid = user["id"]
+    wallet = wallet_for(uid)
 
     with db() as c:
 
-        referral_count = c.execute(
-            """
-            SELECT COUNT(*) n
-            FROM referrals
+        referral_count = c.execute("""
+            SELECT COUNT(*) n FROM referrals
             WHERE referrer_id=?
-            """,
-            (user["id"],)
-        ).fetchone()["n"]
+        """, (uid,)).fetchone()["n"]
 
-        campaigns = c.execute(
-            """
+        campaigns = c.execute("""
             SELECT * FROM campaigns
             WHERE user_id=?
-            ORDER BY id DESC
-            LIMIT 5
-            """,
-            (user["id"],)
-        ).fetchall()
+            ORDER BY id DESC LIMIT 5
+        """, (uid,)).fetchall()
 
-        jakarta_now = datetime.now(
+        jakarta = datetime.now(
             timezone(timedelta(hours=7))
         )
 
-        midnight = jakarta_now.replace(
-            hour=0,
-            minute=0,
-            second=0,
-            microsecond=0
+        midnight = jakarta.replace(
+            hour=0, minute=0, second=0, microsecond=0
         ).timestamp()
 
-        today_success = c.execute(
-            """
+        today_success = c.execute("""
             SELECT COALESCE(SUM(success),0) n
             FROM campaigns
             WHERE user_id=? AND created>=?
-            """,
-            (user["id"], midnight)
-        ).fetchone()["n"]
+        """, (uid, midnight)).fetchone()["n"]
 
-    session_file = SESSIONS_DIR / f"{user['id']}.session"
+    session_file = SESSIONS_DIR / f"{uid}.session"
 
     telegram_connected = (
         session_file.exists() and
@@ -757,41 +684,34 @@ def telegram_connect():
 
     uid = current_user()["id"]
 
-    api_id = int(os.getenv("API_ID", "0"))
+    try:
+        api_id = int(os.getenv("API_ID", "0"))
+    except ValueError:
+        api_id = 0
+
     api_hash = os.getenv("API_HASH", "").strip()
 
     if not api_id or not api_hash:
-
         flash(
             "Admin belum mengatur API_ID dan API_HASH.",
             "danger"
         )
-
         return redirect(url_for("dashboard"))
 
     if request.method == "POST":
 
-        phone = request.form.get(
-            "phone", ""
-        ).strip()
+        phone = request.form.get("phone", "").strip()
 
-        if not re.fullmatch(
-            r"\+?[0-9\s\-()]{7,25}",
-            phone
-        ):
-
+        if not re.fullmatch(r"\+?[0-9\s\-()]{7,25}", phone):
             flash(
-                "Nomor telepon tidak valid. "
-                "Gunakan kode negara, misalnya +62.",
+                "Nomor telepon tidak valid. Gunakan kode negara, misalnya +62.",
                 "danger"
             )
-
             return redirect(url_for("telegram_connect"))
 
         phone = re.sub(r"[\s\-()]", "", phone)
 
         try:
-
             from telethon import TelegramClient
 
             client = TelegramClient(
@@ -805,12 +725,10 @@ def telegram_connect():
                 await client.connect()
 
                 try:
-
                     if await client.is_user_authorized():
                         return "already"
 
                     sent = await client.send_code_request(phone)
-
                     return sent.phone_code_hash
 
                 finally:
@@ -819,55 +737,36 @@ def telegram_connect():
             code_hash = asyncio.run(send_code())
 
             if code_hash == "already":
-
                 flash(
                     "Akun Telegram sudah terhubung.",
                     "success"
                 )
-
                 return redirect(url_for("dashboard"))
 
             with db() as c:
-
-                c.execute(
-                    """
+                c.execute("""
                     INSERT INTO telegram_auth(
-                        user_id,
-                        phone,
-                        phone_code_hash,
-                        updated
+                        user_id,phone,phone_code_hash,updated
                     )
                     VALUES(?,?,?,?)
                     ON CONFLICT(user_id) DO UPDATE SET
                         phone=excluded.phone,
                         phone_code_hash=excluded.phone_code_hash,
                         updated=excluded.updated
-                    """,
-                    (
-                        uid,
-                        phone,
-                        code_hash,
-                        time.time()
-                    )
-                )
+                """, (
+                    uid, phone, code_hash, time.time()
+                ))
 
             flash(
-                "Kode Telegram diminta. "
-                "Masukkan kode di halaman verifikasi.",
+                "Kode Telegram diminta. Masukkan kode di halaman verifikasi.",
                 "success"
             )
-
             return redirect(url_for("telegram_verify"))
 
         except Exception:
-
-            app.logger.exception(
-                "Telegram send code failed"
-            )
-
+            app.logger.exception("Telegram send code failed")
             flash(
-                "Tidak dapat meminta kode Telegram. "
-                "Periksa API Telegram dan coba lagi.",
+                "Tidak dapat meminta kode Telegram. Periksa konfigurasi API.",
                 "danger"
             )
 
@@ -895,19 +794,16 @@ def telegram_verify():
     uid = current_user()["id"]
 
     with db() as c:
-
         auth = c.execute(
             "SELECT * FROM telegram_auth WHERE user_id=?",
             (uid,)
         ).fetchone()
 
     if not auth:
-
         flash(
             "Mulai proses hubungkan Telegram terlebih dahulu.",
             "warning"
         )
-
         return redirect(url_for("telegram_connect"))
 
     if request.method == "POST":
@@ -919,16 +815,13 @@ def telegram_verify():
         password = request.form.get("password", "")
 
         if not code and not password:
-
             flash(
                 "Masukkan kode Telegram atau password 2FA.",
                 "danger"
             )
-
             return redirect(url_for("telegram_verify"))
 
         try:
-
             from telethon import TelegramClient
             from telethon.errors import SessionPasswordNeededError
 
@@ -946,15 +839,9 @@ def telegram_verify():
                 await client.connect()
 
                 try:
-
                     if password:
-
-                        await client.sign_in(
-                            password=password
-                        )
-
+                        await client.sign_in(password=password)
                     else:
-
                         await client.sign_in(
                             phone=auth["phone"],
                             code=code,
@@ -969,7 +856,6 @@ def telegram_verify():
             asyncio.run(sign_in())
 
             with db() as c:
-
                 c.execute(
                     "DELETE FROM telegram_auth WHERE user_id=?",
                     (uid,)
@@ -979,23 +865,16 @@ def telegram_verify():
                 "Akun Telegram berhasil dihubungkan.",
                 "success"
             )
-
             return redirect(url_for("dashboard"))
 
         except SessionPasswordNeededError:
-
             flash(
-                "Akun ini memakai verifikasi 2 langkah. "
-                "Masukkan password 2FA.",
+                "Akun ini memakai verifikasi 2 langkah. Masukkan password 2FA.",
                 "warning"
             )
 
         except Exception:
-
-            app.logger.exception(
-                "Telegram sign in failed"
-            )
-
+            app.logger.exception("Telegram sign in failed")
             flash(
                 "Verifikasi gagal. Periksa kode atau password.",
                 "danger"
@@ -1016,92 +895,70 @@ def telegram_verify():
 def broadcast():
 
     uid = current_user()["id"]
-
     session_file = SESSIONS_DIR / f"{uid}.session"
 
     with db() as c:
-
-        setting = c.execute(
-            """
+        setting = c.execute("""
             SELECT value FROM app_settings
             WHERE key='broadcast_message'
-            """
-        ).fetchone()
+        """).fetchone()
 
     official_message = (
-        setting["value"].strip()
-        if setting else ""
+        setting["value"].strip() if setting else ""
     )
 
     if request.method == "POST":
 
         message = official_message
 
+        mode = request.form.get(
+            "mode", "cepat"
+        ).strip().lower()
+
+        delay = float(
+            DELAY_MODES.get(mode, DEFAULT_DELAY)
+        )
+
+        with db() as c:
+            rounds_row = c.execute("""
+                SELECT value FROM app_settings
+                WHERE key='blast_rounds'
+            """).fetchone()
+
         try:
-
-            mode = request.form.get(
-                "mode", "cepat"
-            ).strip().lower()
-
-            delay = float(
-                DELAY_MODES.get(mode, DEFAULT_DELAY)
-            )
-
-            with db() as c:
-
-                rounds_row = c.execute(
-                    """
-                    SELECT value FROM app_settings
-                    WHERE key='blast_rounds'
-                    """
-                ).fetchone()
-
             rounds = int(
-                rounds_row["value"]
-                if rounds_row else 1
+                rounds_row["value"] if rounds_row else 1
             )
-
         except (ValueError, TypeError):
-
-            flash(
-                "Pengaturan putaran admin atau mode jeda tidak valid.",
-                "danger"
-            )
-
-            return redirect(url_for("telegram_connect"))
+            rounds = 0
 
         if not session_file.exists():
-
             flash(
                 "Hubungkan akun Telegram terlebih dahulu.",
                 "warning"
             )
 
         elif not message:
-
             flash(
                 "Admin belum mengatur teks broadcast.",
                 "danger"
             )
 
         elif len(message) > 4000:
-
             flash(
                 "Teks broadcast melebihi 4.000 karakter.",
                 "danger"
             )
 
         elif not 1 <= rounds <= MAX_ROUNDS:
-
             flash(
-                f"Putaran admin harus antara 1 sampai {MAX_ROUNDS:,}.",
+                "Pengaturan putaran admin tidak valid.",
                 "danger"
             )
 
         elif delay < MIN_DELAY:
-
             flash(
-                f"Jeda minimum adalah {MIN_DELAY} detik.",
+                "Jeda minimum adalah 1 detik.",
                 "danger"
             )
 
@@ -1110,7 +967,6 @@ def broadcast():
             with ACTIVE_LOCK:
 
                 if uid in ACTIVE:
-
                     flash(
                         "Kampanye kamu sedang berjalan.",
                         "warning"
@@ -1119,39 +975,28 @@ def broadcast():
                 else:
 
                     with db() as c:
-
-                        cur = c.execute(
-                            """
+                        cur = c.execute("""
                             INSERT INTO campaigns(
-                                user_id,
-                                message,
-                                status,
-                                rounds,
-                                delay,
-                                created
+                                user_id,message,status,rounds,
+                                delay,created
                             )
                             VALUES(?,?,'QUEUED',?,?,?)
                             RETURNING id
-                            """,
-                            (
-                                uid,
-                                message,
-                                rounds,
-                                delay,
-                                time.time()
-                            )
-                        )
+                        """, (
+                            uid,
+                            message,
+                            rounds,
+                            delay,
+                            time.time()
+                        ))
 
                         campaign_id = cur.fetchone()["id"]
 
                     thread = threading.Thread(
                         target=campaign_worker,
                         args=(
-                            uid,
-                            campaign_id,
-                            message,
-                            rounds,
-                            delay
+                            uid, campaign_id,
+                            message, rounds, delay
                         ),
                         daemon=True
                     )
@@ -1171,66 +1016,43 @@ def broadcast():
 # CAMPAIGN WORKER
 # =========================================================
 
-def campaign_worker(
-    uid,
-    campaign_id,
-    message,
-    rounds,
-    delay
-):
+def campaign_worker(uid, campaign_id, message, rounds, delay):
 
     try:
-
         asyncio.run(
             run_telegram_campaign(
-                uid,
-                campaign_id,
-                message,
-                rounds,
-                delay
+                uid, campaign_id, message, rounds, delay
             )
         )
 
     except Exception:
-
         app.logger.exception(
             "Campaign failed: %s",
             campaign_id
         )
 
         with db() as c:
-
-            c.execute(
-                """
+            c.execute("""
                 UPDATE campaigns
                 SET status='ERROR', finished=?
                 WHERE id=?
-                """,
-                (time.time(), campaign_id)
-            )
+            """, (time.time(), campaign_id))
 
     finally:
-
         with ACTIVE_LOCK:
             ACTIVE.pop(uid, None)
 
 
 async def run_telegram_campaign(
-    uid,
-    campaign_id,
-    message,
-    rounds,
-    delay
+    uid, campaign_id, message, rounds, delay
 ):
 
     from telethon import TelegramClient
-
     from telethon.errors import (
         FloodWaitError,
         ChatWriteForbiddenError,
         UserBannedInChannelError
     )
-
     from telethon.tl.types import Chat
 
     api_id = int(os.getenv("API_ID", "0"))
@@ -1249,7 +1071,6 @@ async def run_telegram_campaign(
     try:
 
         if not await client.is_user_authorized():
-
             raise RuntimeError(
                 "Telegram session tidak authorized."
             )
@@ -1257,28 +1078,20 @@ async def run_telegram_campaign(
         me = await client.get_me()
 
         with db() as c:
-
-            c.execute(
-                """
+            c.execute("""
                 UPDATE campaigns
                 SET status='RUNNING'
                 WHERE id=?
-                """,
-                (campaign_id,)
-            )
+            """, (campaign_id,))
 
         for round_no in range(1, rounds + 1):
 
             with db() as c:
-
-                c.execute(
-                    """
+                c.execute("""
                     UPDATE campaigns
                     SET current_round=?
                     WHERE id=?
-                    """,
-                    (round_no, campaign_id)
-                )
+                """, (round_no, campaign_id))
 
             async for dialog in client.iter_dialogs():
 
@@ -1295,8 +1108,7 @@ async def run_telegram_campaign(
                 try:
 
                     perms = await client.get_permissions(
-                        entity,
-                        me
+                        entity, me
                     )
 
                     is_admin = bool(
@@ -1310,80 +1122,60 @@ async def run_telegram_campaign(
                     )
 
                     if not is_admin or not can_send:
-
                         with db() as c:
-
-                            c.execute(
-                                """
+                            c.execute("""
                                 UPDATE campaigns
                                 SET failed=failed+1
                                 WHERE id=?
-                                """,
-                                (campaign_id,)
-                            )
+                            """, (campaign_id,))
 
-                            c.execute(
-                                """
+                            c.execute("""
                                 UPDATE wallets
                                 SET failed=failed+1
                                 WHERE user_id=?
-                                """,
-                                (uid,)
-                            )
-
+                            """, (uid,))
                         continue
 
-                    await client.send_message(
-                        entity,
-                        message
-                    )
+                    await client.send_message(entity, message)
 
                     with db() as c:
-
-                        c.execute(
-                            """
+                        c.execute("""
                             UPDATE campaigns
                             SET success=success+1
                             WHERE id=?
-                            """,
-                            (campaign_id,)
-                        )
+                        """, (campaign_id,))
 
-                        c.execute(
-                            """
+                        c.execute("""
                             UPDATE wallets
                             SET sent=sent+1,
                                 balance=balance+?
                             WHERE user_id=?
-                            """,
-                            (REWARD, uid)
-                        )
+                        """, (REWARD, uid))
 
                     await asyncio.sleep(delay)
 
-                except FloodWaitError:
+                except FloodWaitError as exc:
 
                     status = "FLOOD_WAIT"
 
-                    with db() as c:
+                    app.logger.warning(
+                        "Telegram FloodWait campaign %s: %s seconds",
+                        campaign_id,
+                        exc.seconds
+                    )
 
-                        c.execute(
-                            """
+                    with db() as c:
+                        c.execute("""
                             UPDATE campaigns
                             SET failed=failed+1
                             WHERE id=?
-                            """,
-                            (campaign_id,)
-                        )
+                        """, (campaign_id,))
 
-                        c.execute(
-                            """
+                        c.execute("""
                             UPDATE wallets
                             SET failed=failed+1
                             WHERE user_id=?
-                            """,
-                            (uid,)
-                        )
+                        """, (uid,))
 
                     break
 
@@ -1393,72 +1185,48 @@ async def run_telegram_campaign(
                 ):
 
                     with db() as c:
-
-                        c.execute(
-                            """
+                        c.execute("""
                             UPDATE campaigns
                             SET failed=failed+1
                             WHERE id=?
-                            """,
-                            (campaign_id,)
-                        )
+                        """, (campaign_id,))
 
-                        c.execute(
-                            """
+                        c.execute("""
                             UPDATE wallets
                             SET failed=failed+1
                             WHERE user_id=?
-                            """,
-                            (uid,)
-                        )
+                        """, (uid,))
 
                 except Exception:
-
                     app.logger.exception(
                         "Failed sending campaign %s",
                         campaign_id
                     )
 
                     with db() as c:
-
-                        c.execute(
-                            """
+                        c.execute("""
                             UPDATE campaigns
                             SET failed=failed+1
                             WHERE id=?
-                            """,
-                            (campaign_id,)
-                        )
+                        """, (campaign_id,))
 
-                        c.execute(
-                            """
+                        c.execute("""
                             UPDATE wallets
                             SET failed=failed+1
                             WHERE user_id=?
-                            """,
-                            (uid,)
-                        )
+                        """, (uid,))
 
             if status == "FLOOD_WAIT":
                 break
 
         with db() as c:
-
-            c.execute(
-                """
+            c.execute("""
                 UPDATE campaigns
                 SET status=?, finished=?
                 WHERE id=?
-                """,
-                (
-                    status,
-                    time.time(),
-                    campaign_id
-                )
-            )
+            """, (status, time.time(), campaign_id))
 
     finally:
-
         await client.disconnect()
 
 
@@ -1471,16 +1239,18 @@ async def run_telegram_campaign(
 def history():
 
     with db() as c:
-
-        rows = c.execute(
-            """
+        rows = c.execute("""
             SELECT * FROM campaigns
             WHERE user_id=?
             ORDER BY id DESC
             LIMIT 100
-            """,
-            (session["uid"],)
-        ).fetchall()
+        """, (session["uid"],)).fetchall()
+
+    for row in rows:
+        row["created_display"] = datetime.fromtimestamp(
+            row["created"],
+            timezone(timedelta(hours=7))
+        ).strftime("%d-%m-%Y %H:%M")
 
     return render_template(
         "history.html",
@@ -1501,25 +1271,25 @@ def referral():
 
     with db() as c:
 
-        count = c.execute(
-            """
+        count = c.execute("""
             SELECT COUNT(*) n
             FROM referrals
             WHERE referrer_id=?
-            """,
-            (uid,)
-        ).fetchone()["n"]
+        """, (uid,)).fetchone()["n"]
 
-        rows = c.execute(
-            """
+        rows = c.execute("""
             SELECT u.email,r.created
             FROM referrals r
             JOIN users u ON u.id=r.invitee_id
             WHERE r.referrer_id=?
             ORDER BY r.created DESC
-            """,
-            (uid,)
-        ).fetchall()
+        """, (uid,)).fetchall()
+
+    for row in rows:
+        row["created_display"] = datetime.fromtimestamp(
+            row["created"],
+            timezone(timedelta(hours=7))
+        ).strftime("%d-%m-%Y %H:%M")
 
     link = (
         request.url_root.rstrip("/") +
@@ -1547,153 +1317,111 @@ def withdraw():
 
     uid = session["uid"]
 
-    wallet = wallet_for(uid)
-
-    with db() as c:
-
-        ref_count = c.execute(
-            """
-            SELECT COUNT(*) n
-            FROM referrals
-            WHERE referrer_id=?
-            """,
-            (uid,)
-        ).fetchone()["n"]
-
     if request.method == "POST":
 
         try:
-
-            amount = int(
-                request.form.get("amount", "0")
-            )
-
-        except ValueError:
-
+            amount = int(request.form.get("amount", "0"))
+        except (ValueError, TypeError):
             amount = 0
 
-        account = request.form.get(
-            "account", ""
-        ).strip()
+        account = request.form.get("account", "").strip()
+        name = request.form.get("account_name", "").strip()
+        provider = request.form.get("provider", "").strip()
 
-        name = request.form.get(
-            "account_name", ""
-        ).strip()
+        with db() as c:
 
-        provider = request.form.get(
-            "provider", ""
-        ).strip()
+            ref_count = c.execute("""
+                SELECT COUNT(*) n
+                FROM referrals
+                WHERE referrer_id=?
+            """, (uid,)).fetchone()["n"]
 
-        available = (
-            wallet["balance"] -
-            wallet["reserved"]
-        )
+            wallet = c.execute(
+                "SELECT * FROM wallets WHERE user_id=?",
+                (uid,)
+            ).fetchone()
 
-        required = amount + WITHDRAW_FEE
+            if not wallet:
+                flash("Wallet tidak ditemukan.", "danger")
 
-        if amount not in WITHDRAW_OPTIONS:
+            elif amount not in WITHDRAW_OPTIONS or amount < MIN_WITHDRAW:
+                flash(
+                    "Pilih nominal withdraw yang tersedia.",
+                    "danger"
+                )
 
-            flash(
-                "Pilih nominal withdraw yang tersedia.",
-                "danger"
-            )
+            elif ref_count < MIN_REFERRALS:
+                flash(
+                    f"Minimal {MIN_REFERRALS} referral valid. "
+                    f"Saat ini {ref_count}/{MIN_REFERRALS}.",
+                    "warning"
+                )
 
-        elif available < required:
+            elif not account.isdigit() or not name or not provider:
+                flash(
+                    "Lengkapi nomor rekening, nama, dan bank/e-wallet.",
+                    "danger"
+                )
 
-            flash(
-                f"Saldo kurang. Dibutuhkan {money(required)} "
-                f"termasuk biaya admin {money(WITHDRAW_FEE)}.",
-                "danger"
-            )
+            else:
 
-        elif ref_count < MIN_REFERRALS:
-
-            flash(
-                f"Saldo mencukupi. Undang {MIN_REFERRALS} "
-                f"teman valid terlebih dahulu. "
-                f"Saat ini {ref_count}/{MIN_REFERRALS} teman.",
-                "warning"
-            )
-
-        elif not account.isdigit() or not name or not provider:
-
-            flash(
-                "Lengkapi nomor rekening, nama, dan bank/e-wallet.",
-                "danger"
-            )
-
-        else:
-
-            with db() as c:
+                required = amount + WITHDRAW_FEE
 
                 c.execute("BEGIN IMMEDIATE")
 
-                cur = c.execute(
-                    """
+                cur = c.execute("""
                     UPDATE wallets
                     SET reserved=reserved+?
                     WHERE user_id=?
                     AND (balance-reserved)>=?
-                    """,
-                    (
-                        required,
-                        uid,
-                        required
-                    )
-                )
+                """, (required, uid, required))
 
                 if cur.rowcount:
 
-                    c.execute(
-                        """
+                    c.execute("""
                         INSERT INTO withdrawals(
-                            user_id,
-                            amount,
-                            fee,
-                            account_number,
-                            account_name,
-                            provider,
-                            created
+                            user_id,amount,fee,
+                            account_number,account_name,
+                            provider,created
                         )
                         VALUES(?,?,?,?,?,?,?)
-                        """,
-                        (
-                            uid,
-                            amount,
-                            WITHDRAW_FEE,
-                            account,
-                            name[:100],
-                            provider[:80],
-                            time.time()
-                        )
-                    )
+                    """, (
+                        uid,
+                        amount,
+                        WITHDRAW_FEE,
+                        account,
+                        name[:100],
+                        provider[:80],
+                        time.time()
+                    ))
 
                     flash(
-                        "Pengajuan withdraw berhasil dikirim "
-                        "dan menunggu admin.",
+                        "Pengajuan withdraw berhasil dikirim dan menunggu admin.",
                         "success"
                     )
 
                     return redirect(url_for("withdraw"))
 
                 flash(
-                    "Saldo berubah atau tidak mencukupi. Coba lagi.",
+                    f"Saldo tidak mencukupi. Dibutuhkan {money(required)}.",
                     "danger"
                 )
 
+    wallet = wallet_for(uid)
+
     with db() as c:
 
-        rows = c.execute(
-            """
+        ref_count = c.execute("""
+            SELECT COUNT(*) n FROM referrals
+            WHERE referrer_id=?
+        """, (uid,)).fetchone()["n"]
+
+        rows = c.execute("""
             SELECT * FROM withdrawals
             WHERE user_id=?
             ORDER BY id DESC
             LIMIT 30
-            """,
-            (uid,)
-        ).fetchall()
-
-    wallet = wallet_for(uid)
+        """, (uid,)).fetchall()
 
     return render_template(
         "withdraw.html",
@@ -1718,31 +1446,23 @@ def admin():
 
     with db() as c:
 
-        users = c.execute(
-            """
+        users = c.execute("""
             SELECT
-                u.id,
-                u.email,
-                u.created,
-                w.balance,
-                w.sent,
-                w.failed
+                u.id,u.email,u.created,
+                w.balance,w.sent,w.failed
             FROM users u
             LEFT JOIN wallets w ON w.user_id=u.id
             ORDER BY u.id DESC
             LIMIT 100
-            """
-        ).fetchall()
+        """).fetchall()
 
-        withdrawals = c.execute(
-            """
+        withdrawals = c.execute("""
             SELECT x.*,u.email
             FROM withdrawals x
             JOIN users u ON u.id=x.user_id
             ORDER BY x.id DESC
             LIMIT 100
-            """
-        ).fetchall()
+        """).fetchall()
 
         stats = {
             "users": c.execute(
@@ -1753,40 +1473,31 @@ def admin():
                 "SELECT COUNT(*) n FROM campaigns"
             ).fetchone()["n"],
 
-            "pending": c.execute(
-                """
+            "pending": c.execute("""
                 SELECT COUNT(*) n
                 FROM withdrawals
                 WHERE status='PENDING'
-                """
-            ).fetchone()["n"]
+            """).fetchone()["n"]
         }
 
-        setting = c.execute(
-            """
+        setting = c.execute("""
             SELECT value FROM app_settings
             WHERE key='broadcast_message'
-            """
-        ).fetchone()
+        """).fetchone()
 
-        rounds_setting = c.execute(
-            """
+        rounds_setting = c.execute("""
             SELECT value FROM app_settings
             WHERE key='blast_rounds'
-            """
-        ).fetchone()
+        """).fetchone()
 
     return render_template(
         "admin.html",
         users=users,
         withdrawals=withdrawals,
         stats=stats,
-        broadcast_message=(
-            setting["value"] if setting else ""
-        ),
+        broadcast_message=setting["value"] if setting else "",
         blast_rounds=int(
-            rounds_setting["value"]
-            if rounds_setting else 1
+            rounds_setting["value"] if rounds_setting else 1
         ),
         max_rounds=MAX_ROUNDS
     )
@@ -1801,37 +1512,23 @@ def admin():
 @admin_required
 def admin_broadcast_text():
 
-    message = request.form.get(
-        "message", ""
-    ).strip()
+    message = request.form.get("message", "").strip()
 
     if not message:
-
-        flash(
-            "Teks broadcast tidak boleh kosong.",
-            "danger"
-        )
+        flash("Teks broadcast tidak boleh kosong.", "danger")
 
     elif len(message) > 4000:
-
-        flash(
-            "Teks broadcast maksimal 4.000 karakter.",
-            "danger"
-        )
+        flash("Teks broadcast maksimal 4.000 karakter.", "danger")
 
     else:
 
         with db() as c:
-
-            c.execute(
-                """
+            c.execute("""
                 INSERT INTO app_settings(key,value)
                 VALUES('broadcast_message',?)
                 ON CONFLICT(key) DO UPDATE
                 SET value=excluded.value
-                """,
-                (message,)
-            )
+            """, (message,))
 
         flash(
             "Teks broadcast resmi berhasil diperbarui.",
@@ -1851,17 +1548,11 @@ def admin_broadcast_text():
 def admin_blast_settings():
 
     try:
-
-        rounds = int(
-            request.form.get("rounds", "1")
-        )
-
+        rounds = int(request.form.get("rounds", "1"))
     except ValueError:
-
         rounds = 0
 
     if not 1 <= rounds <= MAX_ROUNDS:
-
         flash(
             f"Jumlah putaran harus 1 sampai {MAX_ROUNDS:,}.",
             "danger"
@@ -1870,16 +1561,12 @@ def admin_blast_settings():
     else:
 
         with db() as c:
-
-            c.execute(
-                """
+            c.execute("""
                 INSERT INTO app_settings(key,value)
                 VALUES('blast_rounds',?)
                 ON CONFLICT(key) DO UPDATE
                 SET value=excluded.value
-                """,
-                (str(rounds),)
-            )
+            """, (str(rounds),))
 
         flash(
             "Pengaturan putaran Blast berhasil disimpan.",
@@ -1901,63 +1588,32 @@ def profile():
 
     if request.method == "POST":
 
-        old = request.form.get(
-            "current_password", ""
-        )
+        old = request.form.get("current_password", "")
+        new = request.form.get("new_password", "")
+        confirm = request.form.get("confirm_password", "")
 
-        new = request.form.get(
-            "new_password", ""
-        )
-
-        confirm = request.form.get(
-            "confirm_password", ""
-        )
-
-        if not check_password_hash(
-            user["password_hash"],
-            old
-        ):
-
-            flash(
-                "Password saat ini salah.",
-                "danger"
-            )
+        if not check_password_hash(user["password_hash"], old):
+            flash("Password saat ini salah.", "danger")
 
         elif len(new) < 10:
-
-            flash(
-                "Password baru minimal 10 karakter.",
-                "danger"
-            )
+            flash("Password baru minimal 10 karakter.", "danger")
 
         elif new != confirm:
-
-            flash(
-                "Konfirmasi password baru tidak cocok.",
-                "danger"
-            )
+            flash("Konfirmasi password baru tidak cocok.", "danger")
 
         else:
 
             with db() as c:
-
-                c.execute(
-                    """
+                c.execute("""
                     UPDATE users
                     SET password_hash=?
                     WHERE id=?
-                    """,
-                    (
-                        generate_password_hash(new),
-                        user["id"]
-                    )
-                )
+                """, (
+                    generate_password_hash(new),
+                    user["id"]
+                ))
 
-            flash(
-                "Password berhasil diubah.",
-                "success"
-            )
-
+            flash("Password berhasil diubah.", "success")
             return redirect(url_for("profile"))
 
     return render_template("profile.html")
@@ -1979,17 +1635,13 @@ def admin_withdraw(withdrawal_id, action):
 
         c.execute("BEGIN IMMEDIATE")
 
-        row = c.execute(
-            """
+        row = c.execute("""
             SELECT *
             FROM withdrawals
             WHERE id=? AND status='PENDING'
-            """,
-            (withdrawal_id,)
-        ).fetchone()
+        """, (withdrawal_id,)).fetchone()
 
         if not row:
-
             flash(
                 "Transaksi tidak ditemukan atau sudah diproses.",
                 "warning"
@@ -1997,60 +1649,44 @@ def admin_withdraw(withdrawal_id, action):
 
         elif action == "approve":
 
-            c.execute(
-                """
+            c.execute("""
                 UPDATE withdrawals
                 SET status='APPROVED'
-                WHERE id=?
-                """,
-                (withdrawal_id,)
-            )
+                WHERE id=? AND status='PENDING'
+            """, (withdrawal_id,))
 
-            c.execute(
-                """
+            c.execute("""
                 UPDATE wallets
-                SET reserved=MAX(0,reserved-?),
-                    balance=MAX(0,balance-?)
+                SET reserved=GREATEST(0,reserved-?),
+                    balance=GREATEST(0,balance-?)
                 WHERE user_id=?
-                """,
-                (
-                    row["amount"] + row["fee"],
-                    row["amount"] + row["fee"],
-                    row["user_id"]
-                )
-            )
+            """, (
+                row["amount"] + row["fee"],
+                row["amount"] + row["fee"],
+                row["user_id"]
+            ))
 
-            flash(
-                "Withdraw disetujui.",
-                "success"
-            )
+            flash("Withdraw disetujui.", "success")
 
         else:
 
-            c.execute(
-                """
+            c.execute("""
                 UPDATE withdrawals
                 SET status='REJECTED'
-                WHERE id=?
-                """,
-                (withdrawal_id,)
-            )
+                WHERE id=? AND status='PENDING'
+            """, (withdrawal_id,))
 
-            c.execute(
-                """
+            c.execute("""
                 UPDATE wallets
-                SET reserved=MAX(0,reserved-?)
+                SET reserved=GREATEST(0,reserved-?)
                 WHERE user_id=?
-                """,
-                (
-                    row["amount"] + row["fee"],
-                    row["user_id"]
-                )
-            )
+            """, (
+                row["amount"] + row["fee"],
+                row["user_id"]
+            ))
 
             flash(
-                "Withdraw ditolak dan saldo dikembalikan "
-                "ke saldo tersedia.",
+                "Withdraw ditolak dan saldo dikembalikan.",
                 "success"
             )
 
@@ -2063,7 +1699,6 @@ def admin_withdraw(withdrawal_id, action):
 
 @app.errorhandler(403)
 def forbidden(_):
-
     return render_template(
         "error.html",
         code=403,
@@ -2073,7 +1708,6 @@ def forbidden(_):
 
 @app.errorhandler(404)
 def not_found(_):
-
     return render_template(
         "error.html",
         code=404,
@@ -2081,12 +1715,21 @@ def not_found(_):
     ), 404
 
 
+@app.errorhandler(500)
+def server_error(error):
+    app.logger.exception("Internal server error: %s", error)
+    return render_template(
+        "error.html",
+        code=500,
+        message="Terjadi kesalahan pada server."
+    ), 500
+
+
 # =========================================================
-# START APPLICATION
+# START
 # =========================================================
 
 if __name__ == "__main__":
-
     app.run(
         host="0.0.0.0",
         port=int(os.getenv("PORT", "5000")),
